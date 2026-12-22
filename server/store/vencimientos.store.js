@@ -114,7 +114,16 @@ async function uploadPhoto(fotoBase64, key) {
 // buildCombinedItems): si luego cambia de caja/ubicación o desaparece de
 // esa fuente, la validación sigue mostrando los datos reales de cuando
 // se hizo, en vez de perderlos.
-async function validateItem({ bodega, caja, ean, referencia, ubicacion, descripcion, fv, saldo, pedprov, unidadmedida, motivo, motivoDetalle, fotoBase64, actor }) {
+// La validación hecha SIN conexión se envía horas después: validatedAt (ISO,
+// la hora real en que se validó) se respeta solo si es creíble — no futura y de
+// las últimas 24 h; si no, se usa la hora de recepción como siempre.
+function validatedAtOrNow(value) {
+  const t = Date.parse(value);
+  const now = Date.now();
+  return Number.isFinite(t) && t <= now + 60_000 && t >= now - 24 * 3600 * 1000 ? new Date(t).toISOString() : new Date(now).toISOString();
+}
+
+async function validateItem({ bodega, caja, ean, referencia, ubicacion, descripcion, fv, saldo, pedprov, unidadmedida, motivo, motivoDetalle, fotoBase64, validatedAt, actor }) {
   if (!bodega || !caja || !ean) throw new Error('MISSING_KEY');
   if (!['ok', 'faltante', 'otro'].includes(motivo)) throw new Error('INVALID_MOTIVO');
   // Un ítem "faltante" exige evidencia — sin esto, "faltante" sería tan
@@ -137,7 +146,7 @@ async function validateItem({ bodega, caja, ean, referencia, ubicacion, descripc
     motivo_detalle: (motivoDetalle || '').trim() || null,
     foto_url: fotoUrl,
     validated_by: actor || null,
-    validated_at: new Date().toISOString(),
+    validated_at: validatedAtOrNow(validatedAt),
   }, { onConflict: 'bodega,caja,ean' });
   if (error) throw error;
 }

@@ -2998,3 +2998,21 @@ html.handheld-mode .venc-camera-torch { display: none !important; }
 .gd-switch input:checked + .gd-switch-track { background: var(--accent-600); }
 .gd-switch input:checked + .gd-switch-track::after { transform: translateX(18px); }
 .gd-switch input:focus-visible + .gd-switch-track { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-500) 35%, transparent); }
+
+
+/* Vencimientos — barra de estado offline / validaciones por enviar (list-view.js). */
+.venc-sync {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: var(--sp-2);
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: var(--text-xs);
+  font-weight: 650;
+}
+.venc-sync[hidden] { display: none; }
+.venc-sync.is-offline { background: var(--danger-bg); color: var(--danger); }
+.venc-sync svg { flex-shrink: 0; }

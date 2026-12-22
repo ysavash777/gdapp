@@ -31,15 +31,19 @@ export async function login(username, password) {
 }
 
 // Trae del servidor los datos actuales del usuario y actualiza el caché local.
-// Devuelve null si la sesión ya no es válida.
+// Devuelve null SOLO si el servidor dice que la sesión ya no es válida (401/403).
+// Sin conexión o con el servidor caído se sigue con la sesión guardada: antes un
+// celular sin señal devolvía null acá y la app cerraba la sesión sola, así que
+// las herramientas offline ni siquiera abrían.
 export async function refreshUser() {
   try {
     const res = await fetch('/api/auth/me');
-    if (!res.ok) return null;
+    if (res.status === 401 || res.status === 403) return null;
+    if (!res.ok) return currentUser();
     const data = await res.json();
     return data.ok ? save(data.user) : null;
   } catch {
-    return null;
+    return currentUser();
   }
 }
 

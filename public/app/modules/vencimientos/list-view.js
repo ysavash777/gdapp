@@ -9,6 +9,7 @@
 import { icon, iconSolid } from '/shared/js/icons.js';
 import { escapeHtml, formatDateTime, capitalize } from '/shared/js/format.js';
 import * as store from './store.js';
+import * as outbox from './outbox.js';
 import { mountSuggestedFlow } from './validation-view.js';
 import { showToast } from '/shared/js/toast.js';
 
@@ -224,7 +225,7 @@ function suggestedSkeletonHTML() {
 export async function renderList(outlet) {
   outletRef = outlet;
 
-  const state = { view: 'sugerido', suggestedIndex: 0, items: [], loading: true, error: null, query: '', sort: loadSort() };
+  const state = { view: 'sugerido', suggestedIndex: 0, items: [], loading: true, error: null, query: '', sort: loadSort(), offline: false, savedAt: null };
   // Ficha de validación montada (cámara ya activa) mientras el modo
   // "Sugerido" está a la vista — se crea una sola vez al entrar (no en
   // cada draw()) y se destruye al salir de la pestaña, para no
@@ -245,6 +246,7 @@ export async function renderList(outlet) {
             <div class="mapeo-menu" id="vencMoreMenu" hidden></div>
           </div>
         </div>
+        <div class="venc-sync" id="vencSync" hidden></div>
         <div class="searchbar" id="vencSearchBar" hidden>
           ${icon('search', 18)}
           <input type="search" id="vencSearchInput" placeholder="Buscar..." autocomplete="off" />
@@ -389,6 +391,8 @@ export async function renderList(outlet) {
     try {
       const data = await store.list();
       state.items = data.items;
+      state.offline = !!data.offline;
+      state.savedAt = data.savedAt || null;
       state.error = null;
     } catch (err) {
       state.error = err;
@@ -691,7 +695,66 @@ export async function renderList(outlet) {
     });
   }
 
+  // ---------- offline / cola de envío ----------
+  // Barra fina: "Sin conexión · lista de hace N min" y "N validaciones por enviar".
+  // Aparece solo cuando hay algo que contar; con todo al día y en línea no se ve.
+  function agoLabel(ts) {
+    const min = Math.max(1, Math.round((Date.now() - ts) / 60000));
+    if (min < 60) return `${min} min`;
+    const h = Math.floor(min / 60);
+    return h < 24 ? `${h} h` : 'más de un día';
+  }
+  function updateSyncChip(st = outbox.getState()) {
+    const el = outlet.querySelector('#vencSync');
+    if (!el) return;
+    const offline = state.offline || st.offline;
+    const parts = [];
+    if (offline) parts.push(state.offline && state.savedAt ? `Sin conexión · lista de hace ${agoLabel(state.savedAt)}` : 'Sin conexión');
+    if (st.pending) parts.push(`${st.pending} validaci${st.pending === 1 ? 'ón' : 'ones'} por enviar`);
+    el.hidden = parts.length === 0;
+    el.classList.toggle('is-offline', offline);
+    el.innerHTML = parts.length ? `${icon(offline ? 'alertTriangle' : 'refresh', 14)}<span>${escapeHtml(parts.join(' · '))}</span>` : '';
+  }
+
+  let refetchingAfterOnline = false;
+  const offState = outbox.onChange((st) => {
+    if (!outlet.isConnected) { offState(); offResult(); return; }
+    updateSyncChip(st);
+    // Volvió la conexión y se estaba mostrando la copia local: se baja la lista
+    // fresca UNA vez (y solo cuando ya no queda nada pendiente de enviar).
+    if (state.offline && !st.offline && st.pending === 0 && !refetchingAfterOnline && !st.sending) {
+      refetchingAfterOnline = true;
+      fetchItems().then(() => {
+        refetchingAfterOnline = false;
+        if (!outlet.isConnected) return;
+        if (state.view === 'sugerido') suggestedFlow?.refresh(pendingQueue());
+        else draw();
+        updateSyncChip();
+      });
+    }
+  });
+  const offResult = outbox.onResult((evt) => {
+    if (!outlet.isConnected) { offState(); offResult(); return; }
+    if (evt.type === 'synced') {
+      if (evt.delayed) showToast(evt.count === 1 ? 'Se envió 1 validación guardada sin conexión.' : `Se enviaron ${evt.count} validaciones guardadas sin conexión.`, { tone: 'success' });
+    } else if (evt.type === 'expired') {
+      showToast(`Se descartaron ${evt.count} validaci${evt.count === 1 ? 'ón' : 'ones'} de un día anterior.`, { tone: 'warn' });
+    } else if (evt.type === 'failed') {
+      // El servidor la rechazó de verdad (no es un tema de conexión): se deshace acá.
+      const target = state.items.find((i) => i.key === evt.key);
+      if (target) {
+        if (evt.op === 'validate') Object.assign(target, { validated: false, motivo: null, motivoDetalle: null, validatedAt: null, validatedBy: null });
+        else if (evt.op === 'clear') target.validated = true;
+      }
+      showToast('No se pudo guardar una validación', { tone: 'error', detail: 'El servidor la rechazó' });
+      if (state.view === 'sugerido') suggestedFlow?.refresh(pendingQueue());
+      else draw();
+    }
+  });
+  updateSyncChip();
+
   await load();
+  updateSyncChip();
 }
 
 // Cierra el menú "más opciones" al tocar fuera de él. Listener único a
